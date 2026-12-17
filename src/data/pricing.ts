@@ -15,6 +15,16 @@ export type ModelPricing = {
 
 export const PRICING_VERIFIED_AT = "2026-12-17";
 
+const SOURCES = {
+  openai: "https://developers.openai.com/api/docs/pricing",
+  anthropic: "https://platform.claude.com/docs/en/about-claude/pricing",
+  google: "https://ai.google.dev/gemini-api/docs/pricing",
+  mistral: "https://docs.mistral.ai/inference/pricing",
+  deepseek: "https://api-docs.deepseek.com/quick_start/pricing/",
+  groq: "https://console.groq.com/docs/models",
+  together: "https://www.together.ai/pricing",
+};
+
 export const MODEL_PRICING: ModelPricing[] = [
   // OPENAI
   {
@@ -25,8 +35,10 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 8,
     outputPerMillion: 40,
     cachedInputPerMillion: 0.4,
-    source: "https://developers.openai.com/api/docs/pricing",
+    batchDiscount: 0.5,
+    source: SOURCES.openai,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Standard API rates. Batch API offers 50% discount.",
   },
   {
     id: "gpt-6.2-sol",
@@ -36,8 +48,10 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 2,
     outputPerMillion: 10,
     cachedInputPerMillion: 0.1,
-    source: "https://developers.openai.com/api/docs/pricing",
+    batchDiscount: 0.5,
+    source: SOURCES.openai,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Standard API rates. Batch API offers 50% discount.",
   },
   {
     id: "gpt-6-luna",
@@ -47,8 +61,10 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 0.1,
     outputPerMillion: 0.5,
     cachedInputPerMillion: 0.01,
-    source: "https://developers.openai.com/api/docs/pricing",
+    batchDiscount: 0.5,
+    source: SOURCES.openai,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Standard API rates. Batch API offers 50% discount.",
   },
 
   // ANTHROPIC
@@ -59,9 +75,11 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "flagship",
     inputPerMillion: 8,
     outputPerMillion: 40,
-    cachedInputPerMillion: 0.25,
-    source: "https://platform.claude.com/docs/en/about-claude/pricing",
+    cachedInputPerMillion: 0.2,
+    batchDiscount: 0.5,
+    source: SOURCES.anthropic,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Cache read rate. Batch API offers 50% discount on input and output.",
   },
   {
     id: "claude-opus-5-5",
@@ -72,9 +90,9 @@ export const MODEL_PRICING: ModelPricing[] = [
     outputPerMillion: 20,
     cachedInputPerMillion: 0.2,
     batchDiscount: 0.5,
-    source: "https://platform.claude.com/docs/en/about-claude/pricing",
+    source: SOURCES.anthropic,
     verifiedAt: PRICING_VERIFIED_AT,
-    pricingNote: "Batch API offers 50% discount on input and output tokens.",
+    pricingNote: "Batch API offers 50% discount on input and output.",
   },
   {
     id: "claude-haiku-5-5",
@@ -83,42 +101,47 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "budget",
     inputPerMillion: 0.1,
     outputPerMillion: 0.5,
-    source: "https://platform.claude.com/docs/en/about-claude/pricing",
+    cachedInputPerMillion: 0.01,
+    batchDiscount: 0.5,
+    source: SOURCES.anthropic,
     verifiedAt: PRICING_VERIFIED_AT,
-    pricingNote: "Starting rate for prompts up to 100K tokens.",
+    pricingNote: "Starting rates for prompts up to 100K tokens. Batch discount applies to input and output.",
   },
 
   // GOOGLE GEMINI
+  // Rates are intentionally null until independently verified.
   {
     id: "gemini-3.1-pro-preview",
     provider: "Google Gemini",
     name: "Gemini 3.1 Pro",
     tier: "flagship",
-    inputPerMillion: 2,
-    outputPerMillion: 12,
-    source: "https://ai.google.dev/gemini-api/docs/pricing",
+    inputPerMillion: null,
+    outputPerMillion: null,
+    source: SOURCES.google,
     verifiedAt: PRICING_VERIFIED_AT,
-    pricingNote: "Standard pricing; prompts above 200K tokens may cost more.",
+    pricingNote: "Verify current model availability and rates on Google's official pricing page. Excluded from cost calculations.",
   },
   {
     id: "gemini-3-flash-preview",
     provider: "Google Gemini",
     name: "Gemini 3 Flash",
     tier: "mid",
-    inputPerMillion: 0.5,
-    outputPerMillion: 3,
-    source: "https://ai.google.dev/gemini-api/docs/pricing",
+    inputPerMillion: null,
+    outputPerMillion: null,
+    source: SOURCES.google,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Verify current model availability and rates on Google's official pricing page. Excluded from cost calculations.",
   },
   {
     id: "gemini-3.1-flash-lite",
     provider: "Google Gemini",
     name: "Gemini 3.1 Flash-Lite",
     tier: "budget",
-    inputPerMillion: 0.25,
-    outputPerMillion: 1.5,
-    source: "https://ai.google.dev/gemini-api/docs/pricing",
+    inputPerMillion: null,
+    outputPerMillion: null,
+    source: SOURCES.google,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Verify current model availability and rates on Google's official pricing page. Excluded from cost calculations.",
   },
 
   // MISTRAL
@@ -130,7 +153,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 0.7,
     outputPerMillion: 2.1,
     cachedInputPerMillion: 0.07,
-    source: "https://docs.mistral.ai/inference/pricing",
+    source: SOURCES.mistral,
     verifiedAt: PRICING_VERIFIED_AT,
   },
   {
@@ -141,7 +164,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 0.15,
     outputPerMillion: 0.6,
     cachedInputPerMillion: 0.015,
-    source: "https://docs.mistral.ai/inference/pricing",
+    source: SOURCES.mistral,
     verifiedAt: PRICING_VERIFIED_AT,
   },
   {
@@ -152,7 +175,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 0.1,
     outputPerMillion: 0.1,
     cachedInputPerMillion: 0.01,
-    source: "https://docs.mistral.ai/inference/pricing",
+    source: SOURCES.mistral,
     verifiedAt: PRICING_VERIFIED_AT,
   },
 
@@ -164,9 +187,10 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "flagship",
     inputPerMillion: 0.66,
     outputPerMillion: 1.98,
-    pricingNote: "Off-peak rates. Peak rates are double.",
-    source: "https://api-docs.deepseek.com/quick_start/pricing/",
+    cachedInputPerMillion: 0.022,
+    source: SOURCES.deepseek,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Off-peak rates. Peak input and output rates are double. Cache-hit rate is also time-dependent.",
   },
   {
     id: "deepseek-flash",
@@ -175,9 +199,10 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "budget",
     inputPerMillion: 0.15,
     outputPerMillion: 0.6,
-    pricingNote: "Off-peak rates. Peak rates are double.",
-    source: "https://api-docs.deepseek.com/quick_start/pricing/",
+    cachedInputPerMillion: 0.003,
+    source: SOURCES.deepseek,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Off-peak rates. Peak input and output rates are double. Cache-hit rate is also time-dependent.",
   },
 
   // GROQ
@@ -188,7 +213,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "flagship",
     inputPerMillion: 0.33,
     outputPerMillion: 0.71,
-    source: "https://console.groq.com/docs/models",
+    source: SOURCES.groq,
     verifiedAt: PRICING_VERIFIED_AT,
   },
   {
@@ -198,7 +223,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "mid",
     inputPerMillion: 0.17,
     outputPerMillion: 0.36,
-    source: "https://console.groq.com/docs/models",
+    source: SOURCES.groq,
     verifiedAt: PRICING_VERIFIED_AT,
   },
   {
@@ -208,9 +233,9 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "budget",
     inputPerMillion: null,
     outputPerMillion: null,
-    pricingNote: "Contact Sales. Excluded from cost calculations.",
-    source: "https://console.groq.com/docs/models",
+    source: SOURCES.groq,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "Contact Sales for pricing. Excluded from cost calculations.",
   },
 
   // TOGETHER AI
@@ -222,7 +247,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 2,
     outputPerMillion: 10,
     cachedInputPerMillion: 0.2,
-    source: "https://www.together.ai/pricing",
+    source: SOURCES.together,
     verifiedAt: PRICING_VERIFIED_AT,
   },
   {
@@ -233,7 +258,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     inputPerMillion: 0.15,
     outputPerMillion: 0.6,
     cachedInputPerMillion: 0.015,
-    source: "https://www.together.ai/pricing",
+    source: SOURCES.together,
     verifiedAt: PRICING_VERIFIED_AT,
   },
   {
@@ -243,7 +268,8 @@ export const MODEL_PRICING: ModelPricing[] = [
     tier: "budget",
     inputPerMillion: 0.15,
     outputPerMillion: 0.47,
-    source: "https://www.together.ai/pricing",
+    source: SOURCES.together,
     verifiedAt: PRICING_VERIFIED_AT,
+    pricingNote: "No cached-input rate applied in this calculator.",
   },
 ];
