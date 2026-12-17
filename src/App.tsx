@@ -48,6 +48,27 @@ type Workload = {
   batch: number;
 };
 
+type AIWorkload = {
+  name: string;
+  provider: string;
+  model: string;
+  monthlyRequests: number;
+  avgInputTokens: number;
+  avgOutputTokens: number;
+  taskType: string;
+  quality: string;
+  repeatedPrefixPercent: number;
+  batchablePercent: number;
+};
+
+type IntakeResponse = {
+  success: boolean;
+  data?: {
+    workloads: AIWorkload[];
+  };
+  error?: string;
+};
+
 const PROVIDERS: Provider[] = [
   "OpenAI",
   "Anthropic",
@@ -73,34 +94,49 @@ const STORAGE_KEY = "tokenwise-workloads";
 const getFirstModel = (provider: Provider): string =>
   MODEL_OPTIONS[provider][0] ?? "";
 
-const createDefaultWorkloads = (): Workload[] => [
-  {
-    id: 1,
-    name: "Customer Support Chat",
-    provider: "OpenAI",
-    model: getFirstModel("OpenAI"),
-    requests: 120000,
-    input: 1200,
-    output: 350,
-    task: "Chat",
-    quality: "Good enough",
-    prefix: 40,
-    batch: 20,
-  },
-  {
-    id: 2,
-    name: "Document Summarization",
-    provider: "Anthropic",
-    model: getFirstModel("Anthropic"),
-    requests: 45000,
-    input: 5000,
-    output: 800,
-    task: "Summarisation",
-    quality: "Frontier",
-    prefix: 15,
-    batch: 60,
-  },
-];
+function mapProvider(provider: string): Provider | null {
+  const normalized = provider.trim().toLowerCase();
+
+  const aliases: Record<string, Provider> = {
+    openai: "OpenAI",
+    anthropic: "Anthropic",
+    google: "Google Gemini",
+    "google gemini": "Google Gemini",
+    gemini: "Google Gemini",
+    mistral: "Mistral",
+    deepseek: "DeepSeek",
+    groq: "Groq",
+    together: "Together AI",
+    "together ai": "Together AI",
+  };
+
+  return aliases[normalized] ?? null;
+}
+
+function mapTask(task: string): string {
+  const tasks: Record<string, string> = {
+    chat: "Chat",
+    classification: "Classification / extraction",
+    extraction: "Classification / extraction",
+    summarization: "Summarisation",
+    summarisation: "Summarisation",
+    code_generation: "Code generation",
+    rag: "RAG / Q&A",
+    agentic: "Agentic / multi-step",
+  };
+
+  return tasks[task.toLowerCase()] ?? "Chat";
+}
+
+function mapQuality(quality: string): string {
+  const qualities: Record<string, string> = {
+    frontier: "Frontier",
+    good_enough: "Good enough",
+    cheapest: "Cheapest that works",
+  };
+
+  return qualities[quality.toLowerCase()] ?? "Good enough";
+}
 
 function isProvider(value: unknown): value is Provider {
   return (
@@ -146,6 +182,35 @@ function loadWorkloads(): Workload[] {
   }
 }
 
+const createDefaultWorkloads = (): Workload[] => [
+  {
+    id: 1,
+    name: "Customer Support Chat",
+    provider: "OpenAI",
+    model: getFirstModel("OpenAI"),
+    requests: 120000,
+    input: 1200,
+    output: 350,
+    task: "Chat",
+    quality: "Good enough",
+    prefix: 40,
+    batch: 20,
+  },
+  {
+    id: 2,
+    name: "Document Summarization",
+    provider: "Anthropic",
+    model: getFirstModel("Anthropic"),
+    requests: 45000,
+    input: 5000,
+    output: 800,
+    task: "Summarisation",
+    quality: "Frontier",
+    prefix: 15,
+    batch: 60,
+  },
+];
+
 const formatMoney = (value: number): string =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -156,6 +221,12 @@ const formatMoney = (value: number): string =>
 function App() {
   const [workloads, setWorkloads] = useState<Workload[]>(loadWorkloads);
   const [analysis, setAnalysis] = useState<CostAnalysis | null>(null);
+
+  const [showAIIntake, setShowAIIntake] = useState(false);
+  const [intakeDescription, setIntakeDescription] = useState("");
+  const [intakeLoading, setIntakeLoading] = useState(false);
+  const [intakeError, setIntakeError] = useState("");
+  const [intakeNotice, setIntakeNotice] = useState("");
 
   useEffect(() => {
     try {
@@ -224,6 +295,121 @@ function App() {
     if (window.confirm("Reset all workloads to the original examples?")) {
       setWorkloads(createDefaultWorkloads());
       setAnalysis(null);
+      setIntakeNotice("");
+    }
+  };
+
+  const submitAIIntake = async () => {
+    setIntakeError("");
+    setIntakeNotice("");
+
+    if (intakeDescription.trim().length < 10) {
+      setIntakeError("Please enter at least 10 characters.");
+      return;
+    }
+
+    if (intakeDescription.length > 2000) {
+      setIntakeError("Description cannot exceed 2000 characters.");
+      return;
+    }
+
+    setIntakeLoading(true);
+
+    try {
+      const response = await fetch("http://localhost:3001/api/intake", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          description: intakeDescription.trim(),
+        }),
+      });
+
+      const result: IntakeResponse = await response.json();
+
+      if (!response.ok || !result.success || !result.data?.workloads) {
+        throw new Error(
+          result.error || "Unable to process your description."
+        );
+      }
+
+      const warnings: string[] = [];
+
+      const newWorkloads: Workload[] = result.data.workloads.map(
+        (item, index) => {
+          const provider = mapProvider(item.provider);
+
+          if (!provider) {
+            throw new Error(
+              `AI returned an unsupported provider: ${item.provider}`
+            );
+          }
+
+          const availableModels = MODEL_OPTIONS[provider];
+
+          if (availableModels.length === 0) {
+            throw new Error(
+              `No priced models are available for ${provider}.`
+            );
+          }
+
+          const exactModel = availableModels.find(
+            (model) => model.toLowerCase() === item.model.trim().toLowerCase()
+          );
+
+          const selectedModel = exactModel ?? getFirstModel(provider);
+
+          if (!exactModel) {
+            warnings.push(
+              `"${item.name}": AI suggested "${item.model}", which was not found in the pricing catalogue. Please review the selected model.`
+            );
+          }
+
+          return {
+            id: Date.now() + index,
+            name: item.name || `AI workload ${index + 1}`,
+            provider,
+            model: selectedModel,
+            requests: item.monthlyRequests,
+            input: item.avgInputTokens,
+            output: item.avgOutputTokens,
+            task: mapTask(item.taskType),
+            quality: mapQuality(item.quality),
+            prefix: item.repeatedPrefixPercent,
+            batch: item.batchablePercent,
+          };
+        }
+      );
+
+      setWorkloads((current) => [...current, ...newWorkloads]);
+      setAnalysis(null);
+      setIntakeDescription("");
+      setShowAIIntake(false);
+
+      if (warnings.length > 0) {
+        setIntakeNotice(
+          `AI added ${newWorkloads.length} workload(s). Please review: ${warnings.join(" ")}`
+        );
+      } else {
+        setIntakeNotice(
+          `${newWorkloads.length} workload(s) successfully added. Review the inferred values before analyzing costs.`
+        );
+      }
+
+      setTimeout(() => {
+        document
+          .getElementById("workloads")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 100);
+    } catch (error) {
+      setIntakeError(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong. Please try again."
+      );
+    } finally {
+      setIntakeLoading(false);
     }
   };
 
@@ -489,13 +675,76 @@ function App() {
 
             <button
               className="outline-button"
-              onClick={() =>
-                alert("AI intake will be implemented in the next stage.")
-              }
+              onClick={() => {
+                setShowAIIntake((value) => !value);
+                setIntakeError("");
+              }}
             >
-              Describe with AI <ArrowRight size={15} />
+              {showAIIntake ? "Close AI intake" : "Describe with AI"}
+              <ArrowRight size={15} />
             </button>
           </div>
+
+          {showAIIntake && (
+            <div className="workload-card ai-intake-panel">
+              <h3>
+                <Sparkles size={18} /> Describe your AI workload
+              </h3>
+              <p>
+                Explain what your application does, how much it is used,
+                and the approximate token usage. Gemini will convert it
+                into editable workload fields.
+              </p>
+
+              <textarea
+                value={intakeDescription}
+                onChange={(event) =>
+                  setIntakeDescription(event.target.value)
+                }
+                placeholder="Example: We handle 100000 customer support chat requests per month. Each request uses around 800 input tokens and 300 output tokens. Good enough quality is acceptable."
+                rows={5}
+                maxLength={2000}
+                disabled={intakeLoading}
+                style={{
+                  width: "100%",
+                  resize: "vertical",
+                  padding: "14px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(150, 150, 180, 0.3)",
+                  background: "rgba(20, 20, 35, 0.5)",
+                  color: "inherit",
+                  font: "inherit",
+                  marginTop: "12px",
+                  boxSizing: "border-box",
+                }}
+              />
+
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", marginTop: "8px" }}>
+                <small>{intakeDescription.length}/2000 characters</small>
+                <button
+                  className="primary-button"
+                  onClick={submitAIIntake}
+                  disabled={intakeLoading || intakeDescription.trim().length < 10}
+                >
+                  {intakeLoading ? "Generating workloads..." : "Generate workloads"}
+                  <Sparkles size={16} />
+                </button>
+              </div>
+
+              {intakeError && (
+                <div className="analysis-warnings" role="alert">
+                  {intakeError}
+                </div>
+              )}
+            </div>
+          )}
+
+          {intakeNotice && (
+            <div className="analysis-warnings" role="status">
+              <strong>AI intake result</strong>
+              <p>{intakeNotice}</p>
+            </div>
+          )}
 
           <div className="workload-list">
             {workloads.map((workload, index) => (

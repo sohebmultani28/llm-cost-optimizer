@@ -54,9 +54,8 @@ export type CostAnalysis = {
 
 const MILLION = 1_000_000;
 
-// Scenario assumption: 100% of modeled spend is eligible
-// for Meterline committed-capacity pricing.
-// Change this when an actual committed-capacity share is known.
+// Scenario assumption: all optimized spend is eligible
+// for Meterline's assumed 20% committed-capacity discount.
 const METERLINE_COMMITTED_CAPACITY_SHARE = 1;
 const METERLINE_DISCOUNT = 0.20;
 
@@ -101,6 +100,10 @@ function validateWorkload(workload: CostWorkload): string[] {
     errors.push("Prefix and batch percentages must be between 0 and 100.");
   }
 
+  if (!Number.isInteger(workload.requests)) {
+    errors.push("Monthly requests must be a whole number.");
+  }
+
   return errors;
 }
 
@@ -143,16 +146,21 @@ export function calculateModelCost(
   const totalInputTokens = workload.requests * workload.input;
   const totalOutputTokens = workload.requests * workload.output;
 
-  const prefixShare = workload.prefix / 100;
-  const batchShare = workload.batch / 100;
+  const baseInputCost =
+    (totalInputTokens / MILLION) * model.inputPerMillion;
 
-  // Prefix percentage is treated as the cache-hit share,
-  // not simply the percentage of repeated text.
+  const outputCost =
+    (totalOutputTokens / MILLION) * model.outputPerMillion;
+
+  const baseCost = baseInputCost + outputCost;
+
+  // Apply caching only when the model has an explicit cache price.
   const hasCachePricing =
-    model.cachedInputPerMillion !== undefined;
+    model.cachedInputPerMillion !== undefined &&
+    model.cachedInputPerMillion !== null;
 
   const cachedTokens = hasCachePricing
-    ? totalInputTokens * prefixShare
+    ? totalInputTokens * (workload.prefix / 100)
     : 0;
 
   const regularTokens = totalInputTokens - cachedTokens;
@@ -164,24 +172,17 @@ export function calculateModelCost(
     ? (cachedTokens / MILLION) * model.cachedInputPerMillion!
     : 0;
 
-  const outputCost =
-    (totalOutputTokens / MILLION) * model.outputPerMillion;
-
-  const baseCost =
-    (totalInputTokens / MILLION) * model.inputPerMillion +
-    (totalOutputTokens / MILLION) * model.outputPerMillion;
-
   const providerCost = inputCost + cachedInputCost + outputCost;
 
   const cachingSavings = Math.max(0, baseCost - providerCost);
 
-  // Batch savings are only applied when a provider has
-  // an explicitly configured batch discount.
+  // Batch discount applies only when explicitly configured.
+  // It is applied to regular input and output cost, not cached input.
   const batchDiscount = model.batchDiscount ?? 0;
 
   const batchSavings =
     (inputCost + outputCost) *
-    batchShare *
+    (workload.batch / 100) *
     batchDiscount;
 
   const afterProviderOptimizations = Math.max(
@@ -189,7 +190,7 @@ export function calculateModelCost(
     providerCost - batchSavings
   );
 
-  // Apply Meterline discount only to the assumed eligible share.
+  // Meterline discount is applied last to the eligible spend.
   const eligibleCommittedSpend =
     afterProviderOptimizations *
     METERLINE_COMMITTED_CAPACITY_SHARE;
@@ -242,7 +243,19 @@ export function analyzeWorkloads(
   const results: WorkloadAnalysis[] = [];
   const globalWarnings: string[] = [];
 
+  const seenIds = new Set<number>();
+
   for (const workload of workloads) {
+    // Prevent the same workload record ID from being calculated twice.
+    if (seenIds.has(workload.id)) {
+      globalWarnings.push(
+        `Duplicate workload ID ${workload.id} was skipped.`
+      );
+      continue;
+    }
+
+    seenIds.add(workload.id);
+
     const warnings = validateWorkload(workload);
 
     if (warnings.length > 0) {
@@ -264,6 +277,7 @@ export function analyzeWorkloads(
       continue;
     }
 
+    // Current spend is the provider's normal, undiscounted model cost.
     const currentCost = calculateBaseCost(workload, currentModel);
 
     if (currentCost === null) {
@@ -273,8 +287,6 @@ export function analyzeWorkloads(
       continue;
     }
 
-    currentMonthlySpend += currentCost;
-
     const currentOptimizedCost = calculateModelCost(
       workload,
       currentModel
@@ -282,14 +294,13 @@ export function analyzeWorkloads(
 
     if (!currentOptimizedCost) {
       globalWarnings.push(
-        `Unable to optimize ${workload.name}.`
+        `Unable to calculate optimization for ${workload.name}.`
       );
       continue;
     }
 
     const allowedTiers = qualityTier(workload.quality);
 
-    // Find all models allowed by the selected quality requirement.
     const candidates = MODEL_PRICING.filter(
       (model) =>
         allowedTiers.includes(model.tier) &&
@@ -311,8 +322,7 @@ export function analyzeWorkloads(
         } => item.cost !== null
       )
       .sort(
-        (a, b) =>
-          a.cost.finalCost - b.cost.finalCost
+        (a, b) => a.cost.finalCost - b.cost.finalCost
       );
 
     const currentIsAllowed =
@@ -324,9 +334,6 @@ export function analyzeWorkloads(
     let selectedCost = currentOptimizedCost;
 
     if (!currentIsAllowed) {
-      // Important fix:
-      // If the current model violates the quality requirement,
-      // select the cheapest eligible alternative.
       if (bestCandidate) {
         selectedModel = bestCandidate.model;
         selectedCost = bestCandidate.cost;
@@ -343,8 +350,10 @@ export function analyzeWorkloads(
       selectedCost = bestCandidate.cost;
     }
 
-    if (selectedModel.name === currentModel.name &&
-        selectedModel.provider === currentModel.provider) {
+    if (
+      selectedModel.name === currentModel.name &&
+      selectedModel.provider === currentModel.provider
+    ) {
       warnings.push(
         "Current model retained because no cheaper eligible catalogue option was found."
       );
@@ -372,11 +381,9 @@ export function analyzeWorkloads(
 
     const optimizedCost = selectedCost.finalCost;
 
-    const savings = Math.max(
-      0,
-      currentCost - optimizedCost
-    );
+    const savings = Math.max(0, currentCost - optimizedCost);
 
+    currentMonthlySpend += currentCost;
     optimizedMonthlySpend += optimizedCost;
 
     results.push({
