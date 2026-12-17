@@ -316,7 +316,9 @@ function App() {
     setIntakeLoading(true);
 
     try {
-      const response = await fetch("http://localhost:3001/api/intake", {
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3001";
+
+const response = await fetch(`${apiUrl}/api/intake`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -996,6 +998,7 @@ function App() {
               </div>
 
               <div className="workload-list">
+                
                 {analysis.workloads.map((item) => (
                   <div className="workload-card" key={item.workloadId}>
                     <div className="workload-card-top">
