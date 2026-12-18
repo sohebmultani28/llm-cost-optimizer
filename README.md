@@ -17,15 +17,15 @@ TokenWise is a workload-based LLM cost analysis dashboard. It helps teams estima
 
 ### Dashboard overview
 
-![TokenWise dashboard overview](docs/screenshots/dashboard-overview.webp)
+![TokenWise dashboard overview](docs/screenshots/dashboard-overview.png)
 
 ### Workload configuration
 
-![TokenWise workload configuration](docs/screenshots/workload-configuration.webp)
+![TokenWise workload configuration](docs/screenshots/workload-configuration.png)
 
 ### Cost optimization results
 
-![TokenWise cost optimization results](docs/screenshots/cost-optimization-results.webp)
+![TokenWise cost optimization results](docs/screenshots/cost-optimization-results.png)
 
 ---
 
@@ -282,3 +282,4 @@ The GitHub Actions workflow is located at `.github/workflows/ci.yml`. It is conf
 Built as part of the Credex Web Development Intern assignment.
 
 **TokenWise — Built for clearer LLM cost decisions.**
+
