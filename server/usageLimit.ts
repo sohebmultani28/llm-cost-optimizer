@@ -3,7 +3,7 @@ import { Redis } from "@upstash/redis";
 
 let redis: Redis | null = null;
 
-function getRedis() {
+function getRedis(): Redis {
   const url = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
 
@@ -11,7 +11,7 @@ function getRedis() {
     throw new Error("Upstash Redis environment variables are missing.");
   }
 
-  if (!redis) {
+  if (redis === null) {
     redis = new Redis({ url, token });
   }
 
@@ -34,45 +34,106 @@ end
 
 local updated = current + amount
 redis.call("SET", KEYS[1], updated, "EX", ttl)
+
 return {1, updated}
 `;
 
 const REFUND_SCRIPT = `
-local current = tonumber(redis.call("GET", KEYS[1]) or "0")
+local currentValue = redis.call("GET", KEYS[1])
+
+if not currentValue then
+  return 0
+end
+
+local current = tonumber(currentValue)
 local amount = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+
 local updated = math.max(0, current - amount)
 
-redis.call("SET", KEYS[1], updated, "EX", ARGV[2])
+redis.call("SET", KEYS[1], updated, "EX", ttl)
+
 return updated
 `;
 
-function getDailyKey() {
-  const date = new Date().toISOString().slice(0, 10);
-  return `tokenwise:gemini:spend:${date}`;
+function getIndiaDate(): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  if (!year || !month || !day) {
+    throw new Error("Unable to determine India date.");
+  }
+
+  return `${year}-${month}-${day}`;
+}
+
+function getDailyKey(): string {
+  return `tokenwise:gemini:spend:${getIndiaDate()}`;
+}
+
+function toMicroDollars(amountUsd: number): number {
+  if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+    throw new Error("Amount must be a positive finite number.");
+  }
+
+  return Math.ceil(amountUsd * MICRO_DOLLARS);
 }
 
 export async function reserveDailyBudget(amountUsd: number) {
-  const amount = Math.ceil(amountUsd * MICRO_DOLLARS);
+  const amount = toMicroDollars(amountUsd);
   const limit = DAILY_LIMIT_USD * MICRO_DOLLARS;
+  const key = getDailyKey();
 
-  const result = await getRedis().eval<number[]>(
+  const rawResult: unknown = await getRedis().eval(
     RESERVE_SCRIPT,
-    [getDailyKey()],
+    [key],
     [amount, limit, KEY_TTL_SECONDS]
   );
 
+  if (!Array.isArray(rawResult) || rawResult.length < 2) {
+    throw new Error("Invalid Redis budget reservation response.");
+  }
+
+  const allowedValue = Number(rawResult[0]);
+  const currentValue = Number(rawResult[1]);
+
+  if (
+    !Number.isFinite(allowedValue) ||
+    !Number.isFinite(currentValue)
+  ) {
+    throw new Error("Invalid values returned by Redis.");
+  }
+
   return {
-    allowed: Number(result[0]) === 1,
-    currentUsd: Number(result[1]) / MICRO_DOLLARS,
+    allowed: allowedValue === 1,
+    currentUsd: currentValue / MICRO_DOLLARS,
+    key,
   };
 }
 
-export async function refundDailyBudget(amountUsd: number) {
-  const amount = Math.ceil(amountUsd * MICRO_DOLLARS);
+export async function refundDailyBudget(
+  reservationKey: string,
+  amountUsd: number
+): Promise<void> {
+  if (
+    !/^tokenwise:gemini:spend:\d{4}-\d{2}-\d{2}$/.test(reservationKey)
+  ) {
+    throw new Error("Invalid budget reservation key.");
+  }
+
+  const amount = toMicroDollars(amountUsd);
 
   await getRedis().eval(
     REFUND_SCRIPT,
-    [getDailyKey()],
+    [reservationKey],
     [amount, KEY_TTL_SECONDS]
   );
 }

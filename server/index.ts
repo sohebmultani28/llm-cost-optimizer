@@ -1,76 +1,107 @@
 
-import express from 'express';
-import cors from 'cors';
-import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
-import { validateIntakeResponse } from '../src/utils/intakeSchema';
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import { GoogleGenAI } from "@google/genai";
+import { validateIntakeResponse } from "../src/utils/intakeSchema";
 import {
   reserveDailyBudget,
   refundDailyBudget,
-} from './usageLimit';
+} from "./usageLimit";
 
 dotenv.config();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
+// Verify these rates against Google's official pricing before relying
+// on them for billing estimates.
 const INPUT_PRICE_PER_MILLION = 0.30;
 const OUTPUT_PRICE_PER_MILLION = 2.50;
 
-// Conservative reservation before each Gemini request.
+// Conservative estimated reservation per AI request.
 const REQUEST_RESERVE_USD = 0.01;
 
-app.use(cors({
-  origin: [
-    'http://localhost:5173',
-    'https://tokenwise-frontend.onrender.com',
-  ],
-}));
+app.use(
+  cors({
+    origin: [
+      "http://localhost:5173",
+      "https://tokenwise-frontend.onrender.com",
+    ],
+  })
+);
 
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: "10kb" }));
 
 const apiKey = process.env.GEMINI_API_KEY;
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
-app.get('/api/health', (_req, res) => {
+app.get("/api/health", (_req, res) => {
   res.json({
-    status: 'ok',
-    service: 'TokenWise AI Intake API',
+    status: "ok",
+    service: "TokenWise AI Intake API",
   });
 });
 
-app.post('/api/intake', async (req, res) => {
+app.post("/api/intake", async (req, res) => {
   let budgetReserved = false;
-  let aiRequestCompleted = false;
+  let reservationKey = "";
 
   try {
     const { description } = req.body as {
       description?: string;
     };
 
-    if (!description || typeof description !== 'string') {
+    if (!description || typeof description !== "string") {
       return res.status(400).json({
-        error: 'Please provide a workload description.',
+        error: "Please provide a workload description.",
       });
     }
 
     if (description.trim().length < 10) {
       return res.status(400).json({
-        error: 'Description must contain at least 10 characters.',
+        error: "Description must contain at least 10 characters.",
       });
     }
 
     if (description.length > 2000) {
       return res.status(400).json({
-        error: 'Description cannot exceed 2000 characters.',
+        error: "Description cannot exceed 2000 characters.",
       });
     }
 
     if (!ai) {
       return res.status(503).json({
-        error: 'Gemini API key is not configured on the server.',
+        error: "Gemini API key is not configured on the server.",
       });
     }
+
+    // Reserve budget before calling Gemini.
+    // If Redis is unavailable, fail closed.
+    let budget;
+
+    try {
+      budget = await reserveDailyBudget(REQUEST_RESERVE_USD);
+    } catch (error) {
+      console.error("Redis budget check failed:", error);
+
+      return res.status(503).json({
+        error:
+          "AI spending protection is temporarily unavailable. Please try again later.",
+      });
+    }
+
+    if (!budget.allowed) {
+      return res.status(429).json({
+        error:
+          "Daily AI spending limit of $5 has been reached. Please try again tomorrow.",
+        dailyLimitUsd: 5,
+        currentSpendUsd: Number(budget.currentUsd.toFixed(4)),
+      });
+    }
+
+    budgetReserved = true;
+    reservationKey = budget.key;
 
     const prompt = `
 You are TokenWise, an AI assistant that converts plain-English
@@ -121,73 +152,54 @@ User description:
 ${description}
 `;
 
-    // Reserve budget before calling Gemini.
-    // Redis errors fail closed: no AI request is sent.
-    let budget;
-
-    try {
-      budget = await reserveDailyBudget(REQUEST_RESERVE_USD);
-    } catch (error) {
-      console.error('Redis budget check failed:', error);
-
-      return res.status(503).json({
-        error: 'AI spending protection is temporarily unavailable. Please try again later.',
-      });
-    }
-
-    if (!budget.allowed) {
-      return res.status(429).json({
-        error: 'Daily AI spending limit of $5 has been reached. Please try again tomorrow.',
-        dailyLimitUsd: 5,
-        currentSpendUsd: Number(budget.currentUsd.toFixed(4)),
-      });
-    }
-
-    budgetReserved = true;
-
     const response = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
+      model: "gemini-3.5-flash-lite",
       contents: prompt,
       config: {
-        responseMimeType: 'application/json',
+        responseMimeType: "application/json",
         maxOutputTokens: 2048,
         temperature: 0.2,
       },
     });
 
-    aiRequestCompleted = true;
-
-    // Calculate actual estimated API cost from Gemini usage metadata.
+    // The provider has processed the request.
+    // Keep the reservation if usage data is unavailable.
     const usage = response.usageMetadata;
 
     if (
       usage &&
-      typeof usage.promptTokenCount === 'number' &&
-      typeof usage.candidatesTokenCount === 'number'
+      typeof usage.promptTokenCount === "number" &&
+      typeof usage.candidatesTokenCount === "number"
     ) {
       const actualCost =
-        (usage.promptTokenCount / 1_000_000) * INPUT_PRICE_PER_MILLION +
-        (usage.candidatesTokenCount / 1_000_000) * OUTPUT_PRICE_PER_MILLION;
+        (usage.promptTokenCount / 1_000_000) *
+          INPUT_PRICE_PER_MILLION +
+        (usage.candidatesTokenCount / 1_000_000) *
+          OUTPUT_PRICE_PER_MILLION;
 
-      // Refund unused reservation. If reconciliation fails,
-      // keep the full reservation for safety.
-      const refund = REQUEST_RESERVE_USD - actualCost;
+      const unusedReservation =
+        REQUEST_RESERVE_USD - actualCost;
 
-      if (refund > 0) {
+      if (unusedReservation > 0) {
         try {
-          await refundDailyBudget(refund);
+          await refundDailyBudget(
+            reservationKey,
+            unusedReservation
+          );
+
           budgetReserved = false;
         } catch (error) {
-          console.error('Budget reconciliation failed:', error);
+          console.error("Budget reconciliation failed:", error);
+          // Keep the full reservation if refund fails.
         }
       } else {
         console.warn(
-          'Actual Gemini cost exceeded the per-request reservation.'
+          "Actual estimated API cost exceeded the request reservation."
         );
       }
     } else {
       console.warn(
-        'Gemini usage metadata unavailable; keeping full reservation.'
+        "Gemini usage metadata unavailable. Keeping full reservation."
       );
     }
 
@@ -195,7 +207,7 @@ ${description}
 
     if (!responseText) {
       return res.status(502).json({
-        error: 'AI returned an empty response. Please try again.',
+        error: "AI returned an empty response. Please try again.",
       });
     }
 
@@ -205,7 +217,7 @@ ${description}
       parsedResponse = JSON.parse(responseText);
     } catch {
       return res.status(502).json({
-        error: 'AI returned invalid JSON. Please try again.',
+        error: "AI returned invalid JSON. Please try again.",
       });
     }
 
@@ -213,7 +225,8 @@ ${description}
 
     if (!validation.success) {
       return res.status(422).json({
-        error: 'AI response did not match the required workload format.',
+        error:
+          "AI response did not match the required workload format.",
       });
     }
 
@@ -222,19 +235,19 @@ ${description}
       data: validation.data,
     });
   } catch (error) {
-    console.error('AI intake error:', error);
+    console.error("AI intake error:", error);
 
-    // Refund only when the AI request did not complete.
-    if (budgetReserved && !aiRequestCompleted) {
-      try {
-        await refundDailyBudget(REQUEST_RESERVE_USD);
-      } catch (refundError) {
-        console.error('Budget refund failed:', refundError);
-      }
+    // Do not refund an ambiguous failed AI request:
+    // the provider may already have processed it.
+    if (budgetReserved) {
+      console.warn(
+        `Keeping budget reservation for safety: ${reservationKey}`
+      );
     }
 
     return res.status(500).json({
-      error: 'Unable to process the workload description right now.',
+      error:
+        "Unable to process the workload description right now.",
     });
   }
 });
